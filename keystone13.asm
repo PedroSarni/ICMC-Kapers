@@ -1,5 +1,5 @@
 ; ============================================================
-; KEYSTONE KAPERS - prototipo v0.12
+; ICMC KAPERS - prototipo v0.13
 ; Processador ICMC | tela 40x30 | endereco de video = linha*40 + coluna
 ;
 ; CONTROLES
@@ -9,10 +9,15 @@
 ;           Pulo com corrida -> ao pousar continua andando (auto-andar)
 ;   s     : sai do elevador; no topo de uma escada, desce; senao agacha
 ;   Auto-andar para ao: apertar a/d, apertar s, escada, elevador, borda do mundo
+;   m     : liga/desliga a musica
+;
+; SOM: o jogo roda no ritmo do som (cada quadro toca 50 ms). Musica 8 bits
+;   no titulo e no jogo, bipes no pulo, queda, escada, elevador e alerta.
+; DESENHO: sprites desenhados antes de apagar a posicao antiga (nao piscam).
 ;
 ; ABERTURA: historia animada (qualquer tecla pula) -> tela de titulo.
 ;   Depois do fim de jogo, R volta pra tela de titulo.
-; EFEITOS (o ICMC nao tem som): "AI!" quando o policial cai, "!" quando
+; EFEITOS VISUAIS: "AI!" quando o policial cai, "!" quando
 ;   o ladrao ve o policial, borda piscando no fim de jogo.
 ;
 ; OBSTACULOS (encostar deixa o policial caido por um tempo):
@@ -84,11 +89,39 @@ balTela    : var #2
 balTimer   : var #2   ; quadros que ainda fica na tela (0 = sem balao)
 balTxt     : var #2   ; endereco do texto
 txtAi      : string "AI!"
+
+polDesTL   : var #1   ; onde o policial foi desenhado no ultimo quadro
+polDesTopo : var #1   ; 1 = aquele desenho tinha a linha de cima
+polDesOk   : var #1   ; 1 = tem desenho antigo na tela
+ladDesTL   : var #1
+ladDesOk   : var #1
+carDesBase : var #1
+carDesOk   : var #1
+obsDesPos  : var #8
+obsDesOk   : var #8
+
+musPtr     : var #1   ; proxima nota da musica (0 = sem musica)
+musInicio  : var #1   ; comeco da musica, pra repetir
+musLigada  : var #1   ; 1 = musica ligada (tecla m)
+sfxPtr     : var #1   ; proxima nota do efeito (0 = sem efeito)
+sfxOnda    : var #1
+
+; musica e efeitos: uma letra por quadro (50 ms), '.' = silencio
+musJogo     : string "aa.CC.EE.CC.aa.CC.EE.CC.gg.bb.DD.bb.gg.bb.DD.bb.ff.aa.CC.aa.ff.aa.CC.aa.ee.ss.bb.EE.DD.CC.bb.ss.aa.aa.EE.EE.DD.CC.bb.aa.gg.gg.DD.DD.CC.bb.aa.gg.ff.ff.CC.CC.bb.aa.ss.ee.aa....aa....aaaaa."
+musTitulo   : string "CCC.EEE.GGG.EEE.AAA.GGG.EEE.....FFF.AAA.CCC.AAA.GGGGGGG.EEE.GGG.CCC.GGG.AAA.GGG.EEE.CCC.DDD.EEE.FFF.DDD.CCCCCCC."
+sfxPulo     : string "CG"
+sfxQueda    : string "Gdzyx"
+sfxAlerta   : string "A.A"
+sfxElev     : string "CE"
+sfxEscada   : string "eg"
+sfxTecla    : string "3"
+sfxComeca   : string "CEG1"
+sfxPegou    : string "CCEEGG111111..GG111111111"
+sfxFugiu    : string "GGFFEEddcc..xxxxxxxx"
 txtAlerta  : string "!"
 
 msgPreso    : string "PEGOU O LADRAO!"
 msgEscapou  : string "O LADRAO ESCAPOU!"
-msgGameOver : string "GAMEOVER"
 msgReinicia : string "APERTE R PARA JOGAR DE NOVO"
 
 ; ---------- TEXTOS DA HISTORIA E DO TITULO ----------
@@ -102,19 +135,19 @@ hist7       : string "VOCE."
 hist8       : string "PEGUE ELE ANTES DA SAIDA NO TELHADO!"
 
 ; letras grandes: cada X vira um bloco (char 31). 5 linhas cada.
-banPega     : string "XXX XXX XXX XXX"
-banPega1    : string "X X X   X   X X"
-banPega2    : string "XXX XX  X X XXX"
-banPega3    : string "X   X   X X X X"
-banPega4    : string "X   XXX XXX X X"
-banLadrao   : string "X   XXX XX  XXX XXX XXX"
-banLadrao1  : string "X   X X X X X X X X X X"
-banLadrao2  : string "X   XXX X X XX  XXX X X"
-banLadrao3  : string "X   X X X X X X X X X X"
-banLadrao4  : string "XXX X X XX  X X X X XXX"
+banIcmc     : string "XXX XXX X   X XXX"
+banIcmc1    : string " X  X   XX XX X  "
+banIcmc2    : string " X  X   X X X X  "
+banIcmc3    : string " X  X   X   X X  "
+banIcmc4    : string "XXX XXX X   X XXX"
+banKapers   : string "X X XXX XXX XXX XXX XXX"
+banKapers1  : string "X X X X X X X   X X X  "
+banKapers2  : string "XX  XXX XXX XX  XX  XXX"
+banKapers3  : string "X X X X X   X   X X   X"
+banKapers4  : string "X X X X X   XXX X X XXX"
 
 txtSub      : string "UM JOGO PARA O PROCESSADOR ICMC"
-txtCtrl1    : string "A D  ANDA"
+txtCtrl1    : string "A D  ANDA          M    MUSICA"
 txtCtrl2    : string "W    PULA - SOBE - ENTRA NO ELEVADOR"
 txtCtrl3    : string "S    AGACHA - DESCE - SAI DO ELEVADOR"
 txtAperte   : string "APERTE QUALQUER TECLA PARA COMECAR"
@@ -124,16 +157,13 @@ cenario    : var #1200
 
 ; ============================================================
 main:
-    ; A historia roda uma vez ao iniciar. Depois, cada nova partida
-    ; passa pela tela de titulo e reinicializa os estados do jogo.
+    call iniciaSom
     call telaHistoria         ; abertura animada (so quando liga)
-inicioJogo: 
+inicioJogo:
     call telaTitulo
     call iniciaJogo
 
 loopJogo:
-    ; Um quadro segue esta ordem: entrada e movimentos, regras de jogo,
-    ; animacoes/temporizadores e, por fim, redesenho e pausa.
     call atualizaPulo
     call entrada
     call movimentoHorizontal
@@ -160,9 +190,6 @@ loopJogo:
 iniciaJogo:
     push r0
 
-    ; Zera os estados temporarios do policial e do elevador. Posicoes
-    ; iniciais sao definidas logo abaixo; os demais atores tem suas
-    ; rotinas de inicializacao para preencher vetores e temporizadores.
     loadn r0, #0
     store andar, r0
     store escPassos, r0
@@ -206,6 +233,8 @@ iniciaJogo:
     loadn r0, #40
     store elevTimer, r0
 
+    loadn r0, #musJogo
+    call tocaMusica
     call iniciaLadrao
     call iniciaObstaculos
     call iniciaBaloes
@@ -221,10 +250,15 @@ entrada:
     push r1
     push r2
 
-    ; inchar retorna 255 quando nenhuma tecla esta pressionada. Como
-    ; w e um comando de borda (pressionamento), compara com o quadro
-    ; anterior; a/d, em contrapartida, ficam ativos enquanto segurados.
     inchar r0
+    loadn r1, #109            ; 'm': liga/desliga a musica
+    cmp r0, r1
+    jne entNaoM
+    load r1, musLigada
+    loadn r2, #1
+    sub r1, r2, r1
+    store musLigada, r1
+entNaoM:
     load r1, teclaAnt
     cmp r0, r1
     jeq entNaoNovo
@@ -295,8 +329,6 @@ entradaW:
     loadn r2, #0
     cmp r1, r2
     jeq entradaFim            ; segurado: nao repete
-    ; A prioridade do W e: subir escada, entrar no elevador e, se nada
-    ; disso aconteceu, pular. Assim uma tecla nao dispara duas acoes.
     call tentaSubirEscada
     load r0, escPassos
     loadn r1, #0
@@ -311,8 +343,6 @@ entradaW:
     jmp entradaFim
 
 entradaBaixo:
-    ; O S tenta sair do elevador primeiro; fora dele, tenta descer
-    ; escada e so agacha se nao iniciou a descida.
     load r2, emElev
     loadn r1, #0
     cmp r2, r1
@@ -346,8 +376,6 @@ movimentoHorizontal:
     push r0
     push r1
 
-    ; O movimento no chao e bloqueado durante pulo, escalada, elevador
-    ; ou atordoamento. No ar, a rotina de pulo controla o deslocamento.
     load r0, polPulo
     loadn r1, #0
     cmp r0, r1
@@ -433,8 +461,6 @@ moveDireita:
     store polDir, r0
     call levanta
 
-    ; A area jogavel usa colunas 0..38. Na borda, troca de tela e
-    ; reposiciona o personagem na coluna oposta; a tela 6 e o limite.
     load r0, polX
     loadn r1, #38
     cmp r0, r1
@@ -454,7 +480,6 @@ moveDireita:
     jmp mdFim
 
 mdAnda:
-    call apagaPolicial
     inc r0
     store polX, r0
     call animaPasso
@@ -472,8 +497,6 @@ moveEsquerda:
     store polDir, r0
     call levanta
 
-    ; Logica espelhada de moveDireita: atravessa entre telas adjacentes,
-    ; mas impede sair do mundo pela tela 0.
     load r0, polX
     loadn r1, #0
     cmp r0, r1
@@ -493,7 +516,6 @@ moveEsquerda:
     jmp meFim
 
 meAnda:
-    call apagaPolicial
     dec r0
     store polX, r0
     call animaPasso
@@ -512,9 +534,6 @@ meFim:
 
 ; dadosEscada: r0 = k (0..5) -> r1 = tela, r2 = coluna, r3 = andar de baixo
 dadosEscada:
-    ; Tabela implementada por comparacoes: cada indice descreve uma
-    ; escada e devolve os dados nos registradores para uso compartilhado
-    ; pelo movimento, desenho e IA do ladrao.
     push r4
     loadn r4, #0
     cmp r0, r4
@@ -575,8 +594,6 @@ achaEscadaPolicial:
     push r4
     push r5
 
-    ; Percorre as seis escadas. Aceita proximidade de ate uma coluna
-    ; para cada lado, mas exige mesma tela e andar de origem correto.
     mov r5, r1
     loadn r0, #0
 aepLoop:
@@ -627,7 +644,6 @@ tentaSubirEscada:
     jeq tseFim
 
     call dadosEscada          ; r2 = coluna da escada
-    call apagaPolicial
     call levanta
     store polX, r2            ; encaixa o policial na escada
     loadn r1, #0
@@ -635,6 +651,9 @@ tentaSubirEscada:
     store autoAnda, r1
     loadn r1, #7
     store escPassos, r1
+    loadn r0, #sfxEscada
+    loadn r1, #2
+    call tocaEfeito
 tseFim:
     pop r3
     pop r2
@@ -657,7 +676,6 @@ tentaDescerEscada:
     jeq tdeFim
 
     call dadosEscada
-    call apagaPolicial
     call levanta
     store polX, r2
     loadn r1, #1
@@ -666,6 +684,9 @@ tentaDescerEscada:
     store autoAnda, r1
     loadn r1, #7
     store escPassos, r1
+    loadn r0, #sfxEscada
+    loadn r1, #2
+    call tocaEfeito
 tdeFim:
     pop r3
     pop r2
@@ -683,9 +704,6 @@ atualizaEscalada:
     cmp r0, r1
     jeq aescFim
 
-    ; Cada quadro percorre um degrau (uma linha de 40 celulas). Ao
-    ; completar sete passos atualiza o andar logico do personagem.
-    call apagaPolicial
     call animaPasso
     load r0, escDir
     loadn r2, #0
@@ -735,8 +753,6 @@ tentaEntrarElevador:
     push r1
     push r2
 
-    ; O elevador so pode ser usado na tela 2, parado, no mesmo andar
-    ; que o policial e quando ele esta junto a porta (colunas 18..20).
     load r0, tela
     loadn r1, #2
     cmp r0, r1
@@ -764,7 +780,6 @@ tentaEntrarElevador:
     jne teFim
 
 teEntra:
-    call apagaPolicial
     loadn r0, #19
     store polX, r0
     loadn r0, #1
@@ -772,6 +787,9 @@ teEntra:
     loadn r0, #0
     store autoAnda, r0        ; elevador cancela auto-andar
 
+    loadn r0, #sfxElev        ; entrou no elevador
+    loadn r1, #1
+    call tocaEfeito
 teFim:
     pop r2
     pop r1
@@ -804,8 +822,6 @@ atualizaElevador:
     push r1
     push r2
 
-    ; elevEstado = 0 significa parado e 1 significa em movimento.
-    ; O timer define o intervalo entre deslocamentos de um andar.
     load r0, elevTimer
     dec r0
     jnz aeGuarda
@@ -837,9 +853,6 @@ moveElevador:
     push r2
     push r3
 
-    ; O carro move uma linha por chamada. Se o policial estiver dentro,
-    ; sua base acompanha o elevador; nos extremos, a direcao se inverte.
-    call apagaCarroSeVisivel
     loadn r3, #0
 
     load r0, elevBase
@@ -926,9 +939,6 @@ desenhaCarro:
     push r3
     push r4
 
-    ; Desenha o elevador como moldura de 6 colunas por 5 linhas.
-    ; A posicao e derivada da linha dos pes (elevBase); a porta muda
-    ; de caractere conforme elevEstado (aberta quando parado).
     load r0, elevBase
     loadn r1, #103
     sub r0, r0, r1
@@ -1006,8 +1016,6 @@ acLoop:
     rts
 
 restauraLinha6:
-    ; As rotinas restauraLinha* copiam o fundo do buffer cenario para
-    ; a tela. Isso apaga sprites sem deixar rastros sobre plataformas.
     push r0
     push r1
     push r2
@@ -1059,10 +1067,8 @@ renderQuadro:
     loadn r1, #2
     cmp r0, r1
     jne rqPolicial
-    call desenhaCarro
+    call desenhaCarroSemPisca
 rqPolicial:
-    ; Ordem de camadas: elevador, obstaculos, ladrao, policial, baloes
-    ; e mapa. Objetos posteriores ficam visualmente por cima dos anteriores.
     call desenhaObstaculos
     call desenhaLadrao        ; ladrao antes: o policial fica por cima
     call desenhaPolicial
@@ -1072,62 +1078,6 @@ rqPolicial:
     pop r0
     rts
 
-desenhaPolicial:
-    push r0
-    push r1
-    push r2
-    push r3
-    push r4
-
-    ; O indice de pose seleciona um bloco de caracteres do sprite; a
-    ; direcao escolhe o conjunto espelhado. O corpo ocupa 2x2 celulas,
-    ; exceto agachado, que usa outra posicao vertical.
-    load r0, polAnim
-    add r0, r0, r0
-    add r0, r0, r0
-    load r1, polDir
-    loadn r2, #0
-    cmp r1, r2
-    jeq dpDireita
-    loadn r4, #96
-    jmp dpBase
-dpDireita:
-    loadn r4, #1
-dpBase:
-    add r4, r4, r0
-
-    call calculaTL
-    loadn r1, #40
-
-    load r2, polAnim
-    loadn r3, #4
-    cmp r2, r3
-    jeq dpAgachado
-
-    outchar r4, r0
-    inc r0
-    inc r4
-    outchar r4, r0
-    inc r4
-    loadn r3, #39
-    add r0, r0, r3
-    jmp dpBaixo
-dpAgachado:
-    add r0, r0, r1
-    inc r4
-    inc r4
-dpBaixo:
-    outchar r4, r0
-    inc r0
-    inc r4
-    outchar r4, r0
-
-    pop r4
-    pop r3
-    pop r2
-    pop r1
-    pop r0
-    rts
 
 apagaPolicial:
     push r0
@@ -1142,8 +1092,6 @@ apagaPolicial:
     rts
 
 calculaTL:
-    ; Converte a posicao logica em endereco linear da tela: a base marca
-    ; os pes; subtrai uma linha para a cabeca e mais polAlt linhas no ar.
     push r1
     push r2
     push r3
@@ -1167,8 +1115,6 @@ ctFim:
     rts
 
 animaPasso:
-    ; Alterna as duas poses de corrida. polIdle e uma pequena contagem
-    ; para retornar a pose neutra depois que o movimento termina.
     push r0
     push r1
     load r0, polPulo
@@ -1192,8 +1138,6 @@ apIdle:
     rts
 
 atualizaAnimacao:
-    ; Mantem a pose de pulo/agachamento enquanto seus contadores estao
-    ; ativos; ao zerar, devolve polAnim a pose parada.
     push r0
     push r1
     loadn r1, #0
@@ -1255,7 +1199,6 @@ agacha:
     load r0, polAgacha
     cmp r0, r1
     jne agRearma
-    call apagaPolicial
 agRearma:
     loadn r0, #4
     store polAgacha, r0
@@ -1276,9 +1219,6 @@ tentaPular:
     cmp r0, r1
     jne tpFim
 
-    ; Um pulo dura cinco atualizacoes. Se havia movimento no chao,
-    ; puloAvanca registra isso para o personagem continuar andando no ar.
-    call apagaPolicial
     call levanta
 
     load r0, polIdle
@@ -1295,6 +1235,9 @@ tpGrava:
     store polAlt, r0
     loadn r0, #3
     store polAnim, r0
+    loadn r0, #sfxPulo        ; som do pulo
+    loadn r1, #1
+    call tocaEfeito
 tpFim:
     pop r1
     pop r0
@@ -1309,9 +1252,6 @@ atualizaPulo:
     cmp r0, r1
     jeq apuFim
 
-    ; polPulo funciona como contador/fase: sobe ate a altura maxima,
-    ; desce e pousa. A altura e armazenada separadamente em polAlt.
-    call apagaPolicial
     inc r0
     loadn r1, #6
     cmp r0, r1
@@ -1369,10 +1309,9 @@ anFim:
 ; CENARIO FIXO
 ; ============================================================
 trocaTela:
-    ; Ao mudar de tela, reconstrui o buffer e o apresenta inteiro; os
-    ; movimentos dentro da tela atual atualizam apenas os sprites.
     call montaCenario
     call renderCenario
+    call zeraDesenhos         ; tela nova: nada antigo pra apagar
     rts
 
 montaCenario:
@@ -1381,8 +1320,6 @@ montaCenario:
     push r2
     push r3
 
-    ; cenario e um buffer linear com 1200 caracteres (40x30). Primeiro
-    ; limpa, depois grava plataformas, escadas, caixas e o mapa fixo.
     loadn r0, #cenario
     loadn r1, #1200
     loadn r2, #32
@@ -1459,8 +1396,6 @@ mesProx:
     rts
 
 renderCenario:
-    ; Copia sequencialmente o buffer de fundo para a memoria de video.
-    ; r0 percorre a origem e r1 o endereco de tela.
     push r0
     push r1
     push r2
@@ -1516,22 +1451,6 @@ escLoop:
 ; ============================================================
 ; DELAY
 ; ============================================================
-delay:
-    ; Laco ocupado usado como relogio simples, ja que o simulador nao
-    ; oferece aqui uma temporizacao de jogo por interrupcao.
-    push r0
-    push r1
-    loadn r1, #30             ; VELOCIDADE DO JOGO: maior = mais lento
-delayExt:
-    loadn r0, #500
-delayInt:
-    dec r0
-    jnz delayInt
-    dec r1
-    jnz delayExt
-    pop r1
-    pop r0
-    rts
 
 ; ============================================================
 ; LADRAO
@@ -1727,6 +1646,11 @@ flTesta:
     loadn r1, #1
     store ladFoge, r1
     call balaoLadrao          ; "!" em cima dele: viu o policial
+    push r0
+    loadn r0, #sfxAlerta
+    loadn r1, #2
+    call tocaEfeito
+    pop r0
     jmp flFim
 flNao:
     loadn r1, #0
@@ -1880,7 +1804,6 @@ andaEscadaLadrao:
     push r1
     push r2
 
-    call apagaLadrao
     call animaLadrao
     load r0, ladEscDir
     loadn r2, #0
@@ -1929,7 +1852,6 @@ moveLadrao:
     push r0
     push r1
 
-    call apagaLadrao
 
     load r0, ladDir
     loadn r1, #0
@@ -2108,61 +2030,19 @@ aldFim:
     pop r0
     rts
 
-desenhaLadrao:
-    push r0
-    push r1
-    push r2
-    push r3
-
-    load r0, ladTela
-    load r1, tela
-    cmp r0, r1
-    jne ddlFim
-
-    load r2, ladAnim
-    add r2, r2, r2
-    add r2, r2, r2            ; r2 = pose * 4
-    load r1, ladDir
-    loadn r3, #0
-    cmp r1, r3
-    jeq ddlDireita
-    loadn r1, #96
-    jmp ddlBase
-ddlDireita:
-    loadn r1, #1
-ddlBase:
-    add r1, r1, r2
-    loadn r2, #2304           ; cor vermelha (9 x 256)
-    add r1, r1, r2
-
-    call calculaTLLadrao
-    outchar r1, r0
-    inc r0
-    inc r1
-    outchar r1, r0
-    loadn r3, #39
-    add r0, r0, r3            ; linha de baixo
-    inc r1
-    outchar r1, r0
-    inc r0
-    inc r1
-    outchar r1, r0
-
-ddlFim:
-    pop r3
-    pop r2
-    pop r1
-    pop r0
-    rts
 
 ; ============================================================
 ; FIM DE JOGO (pulado direto do loopJogo, nao e call)
 ; ============================================================
 fimDeJogo:
+    call paraMusica
     load r0, ladEstado
     loadn r1, #1
     cmp r0, r1
     jne fjEscapou
+    loadn r0, #sfxPegou       ; musiquinha de vitoria (toca durante a borda)
+    loadn r1, #1
+    call tocaEfeito
     loadn r2, #2816           ; pegou: borda amarela piscando
     loadn r3, #6
     call piscaBorda
@@ -2171,18 +2051,15 @@ fimDeJogo:
     call imprimeTexto
     jmp fjReinicia
 fjEscapou:
+    loadn r0, #sfxFugiu       ; musiquinha triste
+    loadn r1, #3
+    call tocaEfeito
     loadn r2, #2304           ; fugiu: borda vermelha piscando
     loadn r3, #6
     call piscaBorda
-    call limpaTela            ; tela preta para destacar a derrota
     loadn r0, #51             ; linha 1, coluna 11
     loadn r1, #msgEscapou
-    loadn r2, #2304           ; texto vermelho
-    call imprimeTextoCor
-    loadn r0, #496            ; linha 12, coluna 16
-    loadn r1, #msgGameOver
-    loadn r2, #2304
-    call imprimeTextoCor
+    call imprimeTexto
 fjReinicia:
     loadn r0, #86             ; linha 2, coluna 6
     loadn r1, #msgReinicia
@@ -2549,7 +2426,6 @@ moveObstaculo:
     push r4
     push r5
 
-    call apagaObstaculo
 
     loadn r1, #obsX
     add r1, r1, r0
@@ -2663,45 +2539,6 @@ apoFim:
     rts
 
 ; desenhaObstaculos: desenha os que estao na tela do policial
-desenhaObstaculos:
-    push r0
-    push r1
-    push r2
-    push r3
-    push r4
-    push r5
-
-    load r3, tela
-    loadn r0, #0
-dobLoop:
-    call posObstaculo
-    cmp r2, r3
-    jne dobProx
-    loadn r4, #obsTipo
-    add r4, r4, r0
-    loadi r4, r4
-    loadn r5, #0
-    cmp r4, r5
-    jne dobVoador
-    loadn r4, #2844           ; bola: char 28 amarelo (28 + 2816)
-    jmp dobDesenha
-dobVoador:
-    loadn r4, #2590           ; voador: char 30 verde-limao (30 + 2560)
-dobDesenha:
-    outchar r4, r1
-dobProx:
-    inc r0
-    loadn r1, #8
-    cmp r0, r1
-    jne dobLoop
-
-    pop r5
-    pop r4
-    pop r3
-    pop r2
-    pop r1
-    pop r0
-    rts
 
 ; ============================================================
 ; CAIXAS PARADAS
@@ -2962,7 +2799,6 @@ cobFim:
 ; tontear: derruba o policial (cancela pulo, agachado e auto-andar)
 tontear:
     push r0
-    call apagaPolicial        ; apaga com a altura atual
     call levanta
     loadn r0, #0
     store polPulo, r0
@@ -2976,6 +2812,11 @@ tontear:
     loadn r0, #4
     store polAnim, r0         ; caido (pose de agachado)
     call balaoPolicial        ; "AI!"
+    push r1
+    loadn r0, #sfxQueda
+    loadn r1, #3
+    call tocaEfeito
+    pop r1
     pop r0
     rts
 
@@ -3034,6 +2875,7 @@ telaHistoria:
     push r2
     push r3
 
+    call paraMusica
     call limpaTela
     loadn r3, #0              ; r3 = 0 pra comparar com o "pulou?"
 
@@ -3130,14 +2972,16 @@ telaTitulo:
     push r6
 
     call limpaTela
+    loadn r0, #musTitulo
+    call tocaMusica
 
-    loadn r0, #92             ; "PEGA" amarelo: linha 2, coluna 12
-    loadn r1, #banPega
+    loadn r0, #91             ; "ICMC" amarelo: linha 2, coluna 11
+    loadn r1, #banIcmc
     loadn r2, #2816
     loadn r3, #5
     call imprimeBloco
-    loadn r0, #328            ; "LADRAO" vermelho: linha 8, coluna 8
-    loadn r1, #banLadrao
+    loadn r0, #328            ; "KAPERS" vermelho: linha 8, coluna 8
+    loadn r1, #banKapers
     loadn r2, #2304
     loadn r3, #5
     call imprimeBloco
@@ -3189,6 +3033,9 @@ ttCorre:
     call passoTitulo
     jmp ttLoop
 ttFim:
+    loadn r0, #sfxComeca
+    loadn r1, #1
+    call tocaEfeito
     pop r6
     pop r5
     pop r3
@@ -3350,6 +3197,15 @@ ilLoop:
     cmp r2, r4
     jeq ilAcabou
     outchar r2, r3
+    loadn r0, #32
+    cmp r2, r0
+    jeq ilSemTique            ; espaco nao faz barulho
+    push r1
+    loadn r0, #sfxTecla       ; tique da maquina de escrever
+    loadn r1, #2
+    call tocaEfeito
+    pop r1
+ilSemTique:
     inc r3
     inc r1
     loadn r0, #1              ; VELOCIDADE DO TEXTO: quadros por letra
@@ -3781,4 +3637,642 @@ efLoop:
     dec r0
     jnz efLoop
     pop r0
+    rts
+
+; ============================================================
+; DESENHO SEM PISCAR
+;   Antes, o sprite era apagado no meio do quadro (quando andava) e
+;   so redesenhado no fim. Se o simulador atualizava a janela nesse
+;   meio tempo, o sprite sumia. Agora o sprite e desenhado na posicao
+;   nova primeiro, e so depois sao apagadas as celulas da posicao
+;   antiga que o desenho novo nao cobriu. Cada sprite lembra onde foi
+;   desenhado da ultima vez (polDes..., ladDes..., obsDes..., carDes...).
+; ============================================================
+
+; apagaSobras2x2: r1 = canto antigo, r2 = 1 se o antigo tinha linha de cima,
+;                 r0 = canto novo,   r5 = 1 se o novo tem linha de cima
+apagaSobras2x2:
+    push r3
+    push r6
+    loadn r6, #0
+    cmp r2, r6
+    jeq as2Baixo
+    mov r3, r1
+    call sobraCelula
+    inc r3
+    call sobraCelula
+as2Baixo:
+    loadn r6, #40
+    add r3, r1, r6
+    call sobraCelula
+    inc r3
+    call sobraCelula
+    pop r6
+    pop r3
+    rts
+
+; sobraCelula: r3 = celula do desenho antigo. Se o desenho novo
+; (r0 = canto, r5 = tem linha de cima) nao cobre ela, restaura o fundo.
+sobraCelula:
+    push r0
+    push r4
+    push r6
+    loadn r6, #40
+    add r4, r0, r6
+    cmp r3, r4
+    jeq scFim                 ; coberta pela linha de baixo nova
+    inc r4
+    cmp r3, r4
+    jeq scFim
+    loadn r6, #0
+    cmp r5, r6
+    jeq scApaga
+    cmp r3, r0
+    jeq scFim                 ; coberta pela linha de cima nova
+    mov r4, r0
+    inc r4
+    cmp r3, r4
+    jeq scFim
+scApaga:
+    mov r0, r3
+    call restauraSobra
+scFim:
+    pop r6
+    pop r4
+    pop r0
+    rts
+
+; restauraSobra: r0 = celula. Restaura o fundo, menos dentro do elevador
+; (o carro ja foi redesenhado neste quadro; restaurar faria um buraco)
+restauraSobra:
+    push r1
+    push r2
+    call celulaNoCarro
+    loadn r2, #0
+    cmp r1, r2
+    jne rsFim
+    call restauraChar
+rsFim:
+    pop r2
+    pop r1
+    rts
+
+; celulaNoCarro: r0 = celula -> r1 = 1 se fica dentro do carro do elevador
+celulaNoCarro:
+    push r2
+    push r3
+    loadn r1, #0
+    load r2, tela
+    loadn r3, #2
+    cmp r2, r3
+    jne cncFim
+    load r2, elevBase
+    loadn r3, #103
+    sub r2, r2, r3            ; canto do teto do carro
+    cmp r0, r2
+    jle cncFim                ; antes do carro
+    sub r2, r0, r2            ; distancia ate o canto
+    loadn r3, #200
+    cmp r2, r3
+    jeg cncFim                ; depois das 5 linhas do carro
+    loadn r3, #40
+    mod r2, r2, r3            ; coluna dentro do carro
+    loadn r3, #6
+    cmp r2, r3
+    jeg cncFim
+    loadn r1, #1
+cncFim:
+    pop r3
+    pop r2
+    rts
+
+; zeraDesenhos: depois de redesenhar a tela inteira, ninguem tem
+; desenho antigo pra apagar (chamada pelo trocaTela)
+zeraDesenhos:
+    push r0
+    push r1
+    push r2
+    loadn r0, #0
+    store polDesOk, r0
+    store ladDesOk, r0
+    store carDesOk, r0
+    loadn r1, #obsDesOk
+    loadn r2, #8
+zdLoop:
+    storei r1, r0
+    inc r1
+    dec r2
+    jnz zdLoop
+    pop r2
+    pop r1
+    pop r0
+    rts
+
+; ------------------------------------------------------------
+desenhaPolicial:
+    push r0
+    push r1
+    push r2
+    push r3
+    push r4
+    push r5
+
+    load r0, polAnim
+    add r0, r0, r0
+    add r0, r0, r0            ; pose * 4
+    load r1, polDir
+    loadn r2, #0
+    cmp r1, r2
+    jeq dpDireita
+    loadn r4, #96
+    jmp dpBase
+dpDireita:
+    loadn r4, #1
+dpBase:
+    add r4, r4, r0            ; r4 = primeiro caractere da pose
+
+    call calculaTL            ; r0 = canto de cima a esquerda
+    loadn r5, #1              ; r5 = 1: tem linha de cima
+    load r2, polAnim
+    loadn r3, #4
+    cmp r2, r3
+    jne dpCima
+    loadn r5, #0              ; agachado ou caido: so a linha de baixo
+    inc r4
+    inc r4
+    jmp dpBaixo
+dpCima:
+    mov r1, r0
+    outchar r4, r1
+    inc r1
+    inc r4
+    outchar r4, r1
+    inc r4
+dpBaixo:
+    loadn r3, #40
+    add r1, r0, r3
+    outchar r4, r1
+    inc r1
+    inc r4
+    outchar r4, r1
+
+    load r1, polDesOk         ; agora apaga o que sobrou do desenho anterior
+    loadn r3, #0
+    cmp r1, r3
+    jeq dpGuarda
+    load r1, polDesTL
+    load r2, polDesTopo
+    call apagaSobras2x2
+dpGuarda:
+    store polDesTL, r0
+    store polDesTopo, r5
+    loadn r1, #1
+    store polDesOk, r1
+
+    pop r5
+    pop r4
+    pop r3
+    pop r2
+    pop r1
+    pop r0
+    rts
+
+; ------------------------------------------------------------
+desenhaLadrao:
+    push r0
+    push r1
+    push r2
+    push r3
+    push r4
+    push r5
+
+    load r0, ladTela
+    load r1, tela
+    cmp r0, r1
+    jeq ddlVis
+    load r1, ladDesOk         ; saiu da tela: apaga o ultimo desenho dele
+    loadn r2, #0
+    cmp r1, r2
+    jeq ddlFim
+    load r1, ladDesTL
+    loadn r2, #1
+    loadn r0, #2000           ; "desenho novo" fora da tela: apaga as 4 celulas
+    loadn r5, #0
+    call apagaSobras2x2
+    loadn r1, #0
+    store ladDesOk, r1
+    jmp ddlFim
+
+ddlVis:
+    load r2, ladAnim
+    add r2, r2, r2
+    add r2, r2, r2            ; pose * 4
+    load r1, ladDir
+    loadn r3, #0
+    cmp r1, r3
+    jeq ddlDireita
+    loadn r4, #96
+    jmp ddlBase
+ddlDireita:
+    loadn r4, #1
+ddlBase:
+    add r4, r4, r2
+    loadn r2, #2304           ; vermelho (9 x 256)
+    add r4, r4, r2
+
+    call calculaTLLadrao      ; r0 = canto
+    mov r1, r0
+    outchar r4, r1
+    inc r1
+    inc r4
+    outchar r4, r1
+    loadn r3, #39
+    add r1, r1, r3            ; linha de baixo
+    inc r4
+    outchar r4, r1
+    inc r1
+    inc r4
+    outchar r4, r1
+
+    load r1, ladDesOk
+    loadn r3, #0
+    cmp r1, r3
+    jeq ddlGuarda
+    load r1, ladDesTL
+    loadn r2, #1
+    loadn r5, #1
+    call apagaSobras2x2
+ddlGuarda:
+    store ladDesTL, r0
+    loadn r1, #1
+    store ladDesOk, r1
+ddlFim:
+    pop r5
+    pop r4
+    pop r3
+    pop r2
+    pop r1
+    pop r0
+    rts
+
+; ------------------------------------------------------------
+desenhaObstaculos:
+    push r0
+    push r1
+    push r2
+    push r3
+    push r4
+    push r5
+    push r6
+
+    load r3, tela
+    loadn r0, #0
+dobLoop:
+    call posObstaculo         ; r1 = posicao, r2 = tela dele
+    loadn r5, #obsDesOk
+    add r5, r5, r0
+    loadn r6, #obsDesPos
+    add r6, r6, r0
+    cmp r2, r3
+    jne dobFora
+
+    loadn r4, #obsTipo
+    add r4, r4, r0
+    loadi r4, r4
+    loadn r2, #0
+    cmp r4, r2
+    jne dobVoador
+    loadn r4, #2844           ; bola: char 28 amarelo
+    jmp dobDesenha
+dobVoador:
+    loadn r4, #2590           ; voador: char 30 verde-limao
+dobDesenha:
+    outchar r4, r1
+    loadi r4, r5              ; tinha desenho antes?
+    cmp r4, r2
+    jeq dobGuarda
+    loadi r4, r6
+    cmp r4, r1
+    jeq dobGuarda             ; nao andou
+    push r0
+    mov r0, r4
+    call restauraSobra        ; apaga a posicao antiga
+    pop r0
+dobGuarda:
+    storei r6, r1
+    loadn r4, #1
+    storei r5, r4
+    jmp dobProx
+
+dobFora:
+    loadi r4, r5              ; saiu da tela: apaga o ultimo desenho
+    loadn r2, #0
+    cmp r4, r2
+    jeq dobProx
+    loadi r4, r6
+    push r0
+    mov r0, r4
+    call restauraSobra
+    pop r0
+    loadn r4, #0
+    storei r5, r4
+dobProx:
+    inc r0
+    loadn r1, #8
+    cmp r0, r1
+    jne dobLoop
+
+    pop r6
+    pop r5
+    pop r4
+    pop r3
+    pop r2
+    pop r1
+    pop r0
+    rts
+
+; ------------------------------------------------------------
+; desenhaCarroSemPisca: desenha o carro e depois apaga a linha
+; que sobrou da posicao antiga (quando ele andou)
+; ------------------------------------------------------------
+desenhaCarroSemPisca:
+    push r0
+    push r1
+    push r2
+    push r3
+    push r4
+
+    call desenhaCarro
+    load r0, carDesOk
+    loadn r1, #0
+    cmp r0, r1
+    jeq dcsGuarda
+    load r0, carDesBase
+    load r1, elevBase
+    cmp r0, r1
+    jeq dcsGuarda             ; nao andou
+    loadn r2, #103
+    sub r0, r0, r2            ; canto antigo
+    sub r1, r1, r2            ; canto novo
+    loadn r3, #5              ; 5 linhas do carro antigo
+dcsLinha:
+    cmp r0, r1
+    jle dcsApaga              ; linha antiga acima do carro novo
+    loadn r4, #160
+    add r4, r1, r4
+    cmp r0, r4
+    jgr dcsApaga              ; linha antiga abaixo do carro novo
+    jmp dcsProx
+dcsApaga:
+    call restauraLinha6       ; r0 = inicio da linha
+dcsProx:
+    loadn r4, #40
+    add r0, r0, r4
+    dec r3
+    jnz dcsLinha
+dcsGuarda:
+    load r0, elevBase
+    store carDesBase, r0
+    loadn r0, #1
+    store carDesOk, r0
+
+    pop r4
+    pop r3
+    pop r2
+    pop r1
+    pop r0
+    rts
+
+; ============================================================
+; SOM
+;   O jogo roda no ritmo do som: cada quadro (o "delay") toca 50 ms
+;   de alguma coisa e o simulador espera a nota acabar. Assim a
+;   velocidade e a mesma em qualquer computador.
+;   Prioridade: efeito tocando > musica > silencio.
+;   Notas: uma letra por quadro, '.' = silencio (ver tabela em freqNota).
+; ============================================================
+
+iniciaSom:
+    push r0
+    loadn r0, #0
+    store musPtr, r0
+    store sfxPtr, r0
+    loadn r0, #1
+    store musLigada, r0
+    pop r0
+    rts
+
+; delay: o "relogio" do jogo. Toca 50 ms (efeito, musica ou silencio).
+delay:
+    push r0
+    push r1
+    push r2
+    push r3
+
+    loadn r3, #0
+    load r0, sfxPtr           ; tem efeito tocando?
+    cmp r0, r3
+    jeq dlyMusica
+    loadi r1, r0
+    cmp r1, r3
+    jeq dlyFimEfeito
+    inc r0
+    store sfxPtr, r0
+    load r2, sfxOnda
+    jmp dlyToca
+dlyFimEfeito:
+    store sfxPtr, r3          ; efeito acabou
+
+dlyMusica:
+    load r0, musLigada
+    cmp r0, r3
+    jeq dlySilencio
+    load r0, musPtr
+    cmp r0, r3
+    jeq dlySilencio           ; nenhuma musica escolhida
+    loadi r1, r0
+    cmp r1, r3
+    jne dlyNota
+    load r0, musInicio        ; acabou a musica: volta pro comeco
+    loadi r1, r0
+dlyNota:
+    inc r0
+    store musPtr, r0
+    loadn r2, #1              ; onda quadrada: som de 8 bits
+    jmp dlyToca
+dlySilencio:
+    loadn r1, #46             ; '.'
+    loadn r2, #0
+
+dlyToca:
+    call freqNota             ; r1 = letra -> r0 = frequencia
+    loadn r1, #50             ; DURACAO DO QUADRO em ms (maior = jogo mais lento)
+    sound r0, r1, r2
+
+    pop r3
+    pop r2
+    pop r1
+    pop r0
+    rts
+
+; tocaEfeito: r0 = texto do efeito, r1 = onda (0 seno, 1 quadrada,
+; 2 triangulo, 3 dente de serra). Toca por cima da musica.
+tocaEfeito:
+    store sfxPtr, r0
+    store sfxOnda, r1
+    rts
+
+; tocaMusica: r0 = texto da musica (toca em loop)
+tocaMusica:
+    store musInicio, r0
+    store musPtr, r0
+    rts
+
+paraMusica:
+    push r0
+    loadn r0, #0
+    store musPtr, r0
+    pop r0
+    rts
+
+; freqNota: r1 = letra -> r0 = frequencia em Hz (0 = silencio)
+;   c d e f g a b s  = do re mi fa sol la si sol#  (oitava 4)
+;   C D E F G A B S  = as mesmas uma oitava acima  (oitava 5)
+;   1 2 3            = do mi sol                   (oitava 6)
+;   x y z            = la re sol graves
+freqNota:
+    push r2
+    loadn r0, #0
+    loadn r2, #99             ; c
+    cmp r1, r2
+    jne fn1
+    loadn r0, #262
+    jmp fnFim
+fn1:
+    loadn r2, #100            ; d
+    cmp r1, r2
+    jne fn2
+    loadn r0, #294
+    jmp fnFim
+fn2:
+    loadn r2, #101            ; e
+    cmp r1, r2
+    jne fn3
+    loadn r0, #330
+    jmp fnFim
+fn3:
+    loadn r2, #102            ; f
+    cmp r1, r2
+    jne fn4
+    loadn r0, #349
+    jmp fnFim
+fn4:
+    loadn r2, #103            ; g
+    cmp r1, r2
+    jne fn5
+    loadn r0, #392
+    jmp fnFim
+fn5:
+    loadn r2, #97             ; a
+    cmp r1, r2
+    jne fn6
+    loadn r0, #440
+    jmp fnFim
+fn6:
+    loadn r2, #98             ; b
+    cmp r1, r2
+    jne fn7
+    loadn r0, #494
+    jmp fnFim
+fn7:
+    loadn r2, #115            ; s (sol#)
+    cmp r1, r2
+    jne fn8
+    loadn r0, #415
+    jmp fnFim
+fn8:
+    loadn r2, #67             ; C
+    cmp r1, r2
+    jne fn9
+    loadn r0, #523
+    jmp fnFim
+fn9:
+    loadn r2, #68             ; D
+    cmp r1, r2
+    jne fn10
+    loadn r0, #587
+    jmp fnFim
+fn10:
+    loadn r2, #69             ; E
+    cmp r1, r2
+    jne fn11
+    loadn r0, #659
+    jmp fnFim
+fn11:
+    loadn r2, #70             ; F
+    cmp r1, r2
+    jne fn12
+    loadn r0, #698
+    jmp fnFim
+fn12:
+    loadn r2, #71             ; G
+    cmp r1, r2
+    jne fn13
+    loadn r0, #784
+    jmp fnFim
+fn13:
+    loadn r2, #65             ; A
+    cmp r1, r2
+    jne fn14
+    loadn r0, #880
+    jmp fnFim
+fn14:
+    loadn r2, #66             ; B
+    cmp r1, r2
+    jne fn15
+    loadn r0, #988
+    jmp fnFim
+fn15:
+    loadn r2, #83             ; S (sol# agudo)
+    cmp r1, r2
+    jne fn16
+    loadn r0, #831
+    jmp fnFim
+fn16:
+    loadn r2, #49             ; 1
+    cmp r1, r2
+    jne fn17
+    loadn r0, #1047
+    jmp fnFim
+fn17:
+    loadn r2, #50             ; 2
+    cmp r1, r2
+    jne fn18
+    loadn r0, #1319
+    jmp fnFim
+fn18:
+    loadn r2, #51             ; 3
+    cmp r1, r2
+    jne fn19
+    loadn r0, #1568
+    jmp fnFim
+fn19:
+    loadn r2, #120            ; x
+    cmp r1, r2
+    jne fn20
+    loadn r0, #110
+    jmp fnFim
+fn20:
+    loadn r2, #121            ; y
+    cmp r1, r2
+    jne fn21
+    loadn r0, #147
+    jmp fnFim
+fn21:
+    loadn r2, #122            ; z
+    cmp r1, r2
+    jne fnFim
+    loadn r0, #196
+fnFim:
+    pop r2
     rts
